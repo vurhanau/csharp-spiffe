@@ -132,7 +132,9 @@ internal class TestServer
 
     private static string GetTargetFramework()
     {
-#if NET10_0_OR_GREATER
+#if NET11_0_OR_GREATER
+        return "net11.0";
+#elif NET10_0_OR_GREATER
         return "net10.0";
 #elif NET9_0_OR_GREATER
         return "net9.0";
