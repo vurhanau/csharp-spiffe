@@ -28,6 +28,11 @@ jobs:
         with:
           lfs: true
 
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.x
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:

@@ -75,9 +75,9 @@ internal class TestServer
 
     internal async Task<Task> ListenAsync(string address, CancellationToken cancellationToken)
     {
-        TaskCompletionSource<bool> started = new();
-        TaskCompletionSource<bool> failed = new();
-        Task t = Task.Factory.StartNew(async () =>
+        TaskCompletionSource<bool> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task t = Task.Run(async () =>
         {
             string testServerRoot = GetTestServerRoot();
             string framework = GetTargetFramework();
@@ -87,44 +87,63 @@ internal class TestServer
             Command cmd = Cli.Wrap("dotnet")
                             .WithArguments(["run", "--no-build", "--framework", framework, "--", address])
                             .WithWorkingDirectory(testServerRoot);
-            await foreach (CommandEvent e in cmd.ListenAsync(cancellationToken))
+            try
             {
-                switch (e)
+                await foreach (CommandEvent e in cmd.ListenAsync(cancellationToken))
                 {
-                    case StartedCommandEvent started:
-                        _output.WriteLine($"Process started; ID: {started.ProcessId}");
-                        break;
+                    switch (e)
+                    {
+                        case StartedCommandEvent startedEvent:
+                            _output.WriteLine($"Process started; ID: {startedEvent.ProcessId}");
+                            break;
 
-                    case StandardOutputCommandEvent stdOut:
-                        _output.WriteLine($"Out> {stdOut.Text}");
-                        if (stdOut.Text.Contains("Application started"))
-                        {
-                            started.TrySetResult(true);
-                        }
+                        case StandardOutputCommandEvent stdOut:
+                            _output.WriteLine($"Out> {stdOut.Text}");
+                            if (stdOut.Text.Contains("Application started"))
+                            {
+                                started.TrySetResult(true);
+                            }
 
-                        break;
+                            break;
 
-                    case StandardErrorCommandEvent stdErr:
-                        _output.WriteLine($"Err> {stdErr.Text}");
-                        if (stdErr.Text.Contains("Failed to bind") && !failed.Task.IsCompleted)
-                        {
-                            failed.TrySetException(new InvalidOperationException($"Server failed to start: {stdErr.Text}"));
-                        }
+                        case StandardErrorCommandEvent stdErr:
+                            _output.WriteLine($"Err> {stdErr.Text}");
+                            if (stdErr.Text.Contains("Failed to bind") && !failed.Task.IsCompleted)
+                            {
+                                failed.TrySetException(new InvalidOperationException($"Server failed to start: {stdErr.Text}"));
+                            }
 
-                        break;
+                            break;
 
-                    case ExitedCommandEvent exited:
-                        _output.WriteLine($"Process exited; Code: {exited.ExitCode}");
-                        break;
+                        case ExitedCommandEvent exited:
+                            _output.WriteLine($"Process exited; Code: {exited.ExitCode}");
+                            if (!started.Task.IsCompleted)
+                            {
+                                failed.TrySetException(new InvalidOperationException($"Server exited before starting with code {exited.ExitCode}"));
+                            }
+
+                            break;
+                    }
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Expected when the test cancels the server.
+            }
+            catch (Exception ex)
+            {
+                failed.TrySetException(ex);
+                throw;
             }
         });
 
-        // Wait for either success or failure
-        Task completedTask = await Task.WhenAny(started.Task, failed.Task).ConfigureAwait(false);
+        // Wait for startup, failure, or cancellation
+        Task completedTask = await Task.WhenAny(started.Task, failed.Task)
+            .WaitAsync(cancellationToken)
+            .ConfigureAwait(false);
         if (completedTask == failed.Task)
         {
-            await failed.Task; // This will throw the exception
+            await failed.Task.ConfigureAwait(false);
         }
 
         return t;
@@ -132,7 +151,9 @@ internal class TestServer
 
     private static string GetTargetFramework()
     {
-#if NET10_0_OR_GREATER
+#if NET11_0_OR_GREATER
+        return "net11.0";
+#elif NET10_0_OR_GREATER
         return "net10.0";
 #elif NET9_0_OR_GREATER
         return "net9.0";
