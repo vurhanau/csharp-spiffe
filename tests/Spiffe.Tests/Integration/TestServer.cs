@@ -85,7 +85,7 @@ internal class TestServer
             _output.WriteLine($"Test server address: {address}");
             _output.WriteLine($"Test server dotnet framework: {framework}");
             Command cmd = Cli.Wrap("dotnet")
-                            .WithArguments(["run", address, "--framework", framework])
+                            .WithArguments(["run", "--no-build", "--framework", framework, "--", address])
                             .WithWorkingDirectory(testServerRoot);
             await foreach (CommandEvent e in cmd.ListenAsync(cancellationToken))
             {

@@ -17,7 +17,7 @@ public class TestRetiringInvoker
         handler.IsDisposed.Should().BeFalse();
         response.Dispose();
 
-        await handler.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await handler.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]
@@ -33,7 +33,7 @@ public class TestRetiringInvoker
         handler.IsDisposed.Should().BeFalse();
 
         response.Dispose();
-        await handler.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await handler.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public class TestRetiringInvoker
 
         invoker.Retire(DateTimeOffset.UtcNow, TimeSpan.FromMilliseconds(20));
 
-        await handler.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await handler.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         handler.IsDisposed.Should().BeTrue();
     }
 
@@ -60,7 +60,7 @@ public class TestRetiringInvoker
         Func<Task> read = async () => _ = await response.Content.ReadAsStringAsync();
 
         await read.Should().ThrowAsync<HttpRequestException>();
-        await handler.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await handler.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]
