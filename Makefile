@@ -27,11 +27,16 @@ restore: ## Restores project dependencies
 build: restore  ## Builds the project
 	@dotnet build --no-restore
 
+ifeq ($(OS),Windows_NT)
+TEST_ARGS ?= -m:1
+endif
+
 .PHONY: test
 test: ## Runs unit, integration tests and generates code coverage report
 	@rm -rf coverage/* && \
 	dotnet test \
 		--no-build \
+		$(TEST_ARGS) \
 		--verbosity normal \
 		--collect:"XPlat Code Coverage" \
 		--results-directory ./coverage \
