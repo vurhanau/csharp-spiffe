@@ -1,4 +1,4 @@
-﻿using Spiffe.Bundle.Jwt;
+using Spiffe.Bundle.Jwt;
 using Spiffe.Id;
 using Spiffe.Svid.Jwt;
 
@@ -59,5 +59,6 @@ public sealed class JwtSource : Source, IJwtSource
     {
         WriteLocked(() => _bundles = jwtBundleSet);
         Initialized();
+        RaiseUpdated();
     }
 }
