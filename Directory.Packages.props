@@ -1,7 +1,7 @@
 <Project>
     <PropertyGroup>
         <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-        <SpiffeVersion>0.0.4</SpiffeVersion>
+        <SpiffeVersion>0.0.5-dev</SpiffeVersion>
         <GoogleProtobufVersion>3.36.2</GoogleProtobufVersion>
         <GrpcAspNetCoreVersion>2.83.0</GrpcAspNetCoreVersion>
         <GrpcCoreVersion>2.76.0</GrpcCoreVersion>
