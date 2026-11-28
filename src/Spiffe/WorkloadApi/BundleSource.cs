@@ -23,14 +23,24 @@ public sealed class BundleSource : IX509BundleSource, IJwtBundleSource, IDisposa
     private volatile int _disposed;
 
     /// <summary>
+    /// Raised each time the source receives new data from the Workload API.
+    /// </summary>
+    /// <remarks>
+    /// Handlers run synchronously on the Workload API update thread. Exceptions thrown by
+    /// handlers are swallowed so that a faulty subscriber cannot stop subsequent updates.
+    /// Keep handlers short.
+    /// </remarks>
+    public event Action? Updated;
+
+    /// <summary>
     /// Constructs bundle source.
     /// Visible for testing.
     /// </summary>
     internal BundleSource()
     {
         _lock = new ReaderWriterLockSlim();
-        _initializedX509 = new TaskCompletionSource<bool>();
-        _initializedJwt = new TaskCompletionSource<bool>();
+        _initializedX509 = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _initializedJwt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     /// <summary>
@@ -136,6 +146,7 @@ public sealed class BundleSource : IX509BundleSource, IJwtBundleSource, IDisposa
         }
 
         _initializedX509.TrySetResult(true);
+        RaiseUpdated();
     }
 
     /// <summary>
@@ -156,6 +167,7 @@ public sealed class BundleSource : IX509BundleSource, IJwtBundleSource, IDisposa
         }
 
         _initializedJwt.TrySetResult(true);
+        RaiseUpdated();
     }
 
     /// <summary>
@@ -175,5 +187,27 @@ public sealed class BundleSource : IX509BundleSource, IJwtBundleSource, IDisposa
             () => IsDisposed,
             timeoutMillis,
             cancellationToken);
+    }
+
+    private void RaiseUpdated()
+    {
+        Action? handlers = Updated;
+        if (handlers is null)
+        {
+            return;
+        }
+
+        foreach (Action handler in handlers.GetInvocationList().Cast<Action>())
+        {
+            try
+            {
+                handler();
+            }
+            catch (Exception exception)
+            {
+                // Subscriber exceptions must not interrupt the Workload API update loop.
+                System.Diagnostics.Debug.WriteLine(exception);
+            }
+        }
     }
 }

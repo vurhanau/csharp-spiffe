@@ -56,11 +56,19 @@ public static class SpiffeSslConfig
     /// </summary>
     public static SslClientAuthenticationOptions GetMtlsClientOptions(IX509Source x509Source, IAuthorizer authorizer)
     {
+        return GetMtlsClientOptions(x509Source.GetX509Svid(), x509Source, authorizer);
+    }
+
+    internal static SslClientAuthenticationOptions GetMtlsClientOptions(
+        X509Svid svid,
+        IX509BundleSource x509BundleSource,
+        IAuthorizer authorizer)
+    {
         return new SslClientAuthenticationOptions
         {
             RemoteCertificateValidationCallback = (_, cert, chain, _) =>
-                                                        ValidateRemoteCertificate(cert, chain, x509Source, authorizer),
-            ClientCertificateContext = CreateContext(x509Source),
+                                                        ValidateRemoteCertificate(cert, chain, x509BundleSource, authorizer),
+            ClientCertificateContext = CreateContext(svid),
         };
     }
 
@@ -75,7 +83,7 @@ public static class SpiffeSslConfig
             return false;
         }
 
-        X509Certificate2 leaf = new(cert);
+        using X509Certificate2 leaf = new(cert);
         X509Certificate2Collection intermediates = chain.ChainPolicy.ExtraStore;
 
         bool ok = X509Verify.Verify(leaf, intermediates, x509BundleSource);
@@ -92,7 +100,11 @@ public static class SpiffeSslConfig
 
     private static SslStreamCertificateContext CreateContext(IX509Source x509Source)
     {
-        X509Svid svid = x509Source.GetX509Svid();
+        return CreateContext(x509Source.GetX509Svid());
+    }
+
+    private static SslStreamCertificateContext CreateContext(X509Svid svid)
+    {
         X509Certificate2Collection c = svid.Certificates;
         if (!c.Any())
         {
