@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using FluentAssertions;
@@ -11,6 +12,7 @@ using Spiffe.Id;
 using Spiffe.Ssl;
 using Spiffe.Svid.X509;
 using Spiffe.Tests.Helper;
+using Spiffe.Util;
 using Spiffe.WorkloadApi;
 
 namespace Spiffe.Tests.Ssl;
@@ -268,8 +270,10 @@ public class TestSpiffeHttpHandler
         CA intermediateCa = s_ca.ChildCA();
         X509BundleSet bundles = new(new() { { s_td, s_ca.X509Bundle() } });
 
-        X509Svid clientSvid1 = intermediateCa.CreateX509Svid(s_workloadId);
-        X509Svid serverSvid1 = intermediateCa.CreateX509Svid(s_serverId);
+        using X509Svid clientSvid1 = CreateTlsReadySvid(intermediateCa, s_workloadId);
+        using X509Svid serverSvid1 = CreateTlsReadySvid(intermediateCa, s_serverId);
+        using X509Svid clientSvid2 = CreateTlsReadySvid(intermediateCa, s_workloadId);
+        using X509Svid serverSvid2 = CreateTlsReadySvid(intermediateCa, s_serverId);
         using X509Source clientSource = new(svids => svids[0]);
         using X509Source serverSource = new(svids => svids[0]);
         clientSource.SetX509Context(new([clientSvid1], bundles));
@@ -294,23 +298,35 @@ public class TestSpiffeHttpHandler
                     break;
                 }
 
-                using (tcpClient)
-                using (SslStream ssl = new(tcpClient.GetStream(), leaveInnerStreamOpen: false))
+                try
                 {
-                    SslServerAuthenticationOptions serverOpts = SpiffeSslConfig.GetMtlsServerOptions(
-                        serverSource,
-                        Authorizers.AuthorizeId(s_workloadId));
-                    await ssl.AuthenticateAsServerAsync(serverOpts, serverCts.Token);
+                    using (tcpClient)
+                    using (SslStream ssl = new(tcpClient.GetStream(), leaveInnerStreamOpen: false))
+                    {
+                        SslServerAuthenticationOptions serverOpts = SpiffeSslConfig.GetMtlsServerOptions(
+                            serverSource,
+                            Authorizers.AuthorizeId(s_workloadId));
+                        await ssl.AuthenticateAsServerAsync(serverOpts, serverCts.Token);
 
-                    byte[] reqBuf = new byte[1024];
-                    _ = await ssl.ReadAsync(reqBuf, serverCts.Token);
+                        byte[] reqBuf = new byte[1024];
+                        _ = await ssl.ReadAsync(reqBuf, serverCts.Token);
 
-                    string peerThumbprint = new X509Certificate2(ssl.RemoteCertificate!).Thumbprint;
-                    string serverThumbprint = serverSource.GetX509Svid().Certificates[0].Thumbprint;
-                    string body = $"{peerThumbprint}|{serverThumbprint}";
-                    string httpResp = $"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
-                    await ssl.WriteAsync(Encoding.ASCII.GetBytes(httpResp), serverCts.Token);
-                    await ssl.FlushAsync(serverCts.Token);
+                        using X509Certificate2 peerCert = new(ssl.RemoteCertificate!);
+                        string peerThumbprint = peerCert.Thumbprint;
+                        string serverThumbprint = serverSource.GetX509Svid().Certificates[0].Thumbprint;
+                        string body = $"{peerThumbprint}|{serverThumbprint}";
+                        string httpResp = $"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
+                        await ssl.WriteAsync(Encoding.ASCII.GetBytes(httpResp), serverCts.Token);
+                        await ssl.FlushAsync(serverCts.Token);
+                    }
+                }
+                catch (OperationCanceledException) when (serverCts.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (IOException) when (serverCts.IsCancellationRequested)
+                {
+                    break;
                 }
             }
         });
@@ -328,8 +344,6 @@ public class TestSpiffeHttpHandler
             response1.Should().Be($"{clientSvid1.Certificates[0].Thumbprint}|{serverSvid1.Certificates[0].Thumbprint}");
 
             // Rotate both client and server SVIDs (signed by intermediate CA)
-            X509Svid clientSvid2 = intermediateCa.CreateX509Svid(s_workloadId);
-            X509Svid serverSvid2 = intermediateCa.CreateX509Svid(s_serverId);
             clientSource.SetX509Context(new([clientSvid2], bundles));
             serverSource.SetX509Context(new([serverSvid2], bundles));
 
@@ -343,6 +357,20 @@ public class TestSpiffeHttpHandler
             listener.Stop();
             await serverLoop;
         }
+    }
+
+    private static X509Svid CreateTlsReadySvid(CA ca, SpiffeId id)
+    {
+        X509Svid svid = ca.CreateX509Svid(id);
+
+        // Match production (Convertor.ParseX509Svid): Windows Schannel requires persisted private keys.
+        X509Certificate2 ephemeralLeaf = svid.Certificates[0];
+        using ECDsa key = ephemeralLeaf.GetECDsaPrivateKey()!;
+        byte[] pkcs8 = key.ExportPkcs8PrivateKey();
+        using X509Certificate2 publicLeaf = Crypto.ParseCertificates(ephemeralLeaf.RawData)[0];
+        svid.Certificates[0] = Crypto.GetCertificateWithPrivateKey(publicLeaf, pkcs8);
+        ephemeralLeaf.Dispose();
+        return svid;
     }
 
     private static X509Source MakeInitializedSource()
